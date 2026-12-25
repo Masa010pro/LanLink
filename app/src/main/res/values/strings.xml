@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">LanLink</string>
+    <string name="channel_lan_presence">LAN Presence &amp; Transfers</string>
+    <string name="channel_lan_calls">Incoming LAN Calls</string>
+    <string name="notif_lan_active">LanLink Offline LAN Active</string>
+    <string name="notif_lan_stealth">LanLink Stealth Mode (Not Broadcasting)</string>
+    <string name="notif_lan_offline">Waiting for Wi-Fi Network</string>
+</resources>
