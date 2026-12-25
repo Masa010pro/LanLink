@@ -167,7 +167,7 @@ class LanLinkSessionCoordinator(
             lastProfileSignature = null // Force discovery refresh with new ports/IP
         }
 
-        val profileSignature = "${profile.displayName}|${profile.deviceTag}|${profile.avatarColor}|${profile.isDiscoverable}|$newIp|$lastControlPort|$lastFilePort"
+        val profileSignature = "${profile.displayName}|${profile.deviceTag}|${profile.avatarColor}|${profile.isDiscoverable}|${profile.autoScan}|$newIp|$lastControlPort|$lastFilePort"
         if (profileSignature != lastProfileSignature && lastControlPort > 0) {
             lastProfileSignature = profileSignature
             discoveryEngine.startOrRestart(

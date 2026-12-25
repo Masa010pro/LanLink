@@ -1,15 +1,15 @@
 package com.lanlink.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,22 +17,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.Badge
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,10 +48,13 @@ import com.lanlink.domain.model.LanPeer
 import com.lanlink.domain.model.MessageType
 import com.lanlink.domain.model.PeerTrustState
 import com.lanlink.ui.components.PeerAvatar
-import com.lanlink.ui.components.TrustBadge
+import com.lanlink.ui.components.skyOutlinedFieldColors
 import com.lanlink.ui.theme.LanLinkColors
 import com.lanlink.ui.viewmodel.NearbyIntent
 import com.lanlink.ui.viewmodel.NearbyUiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun NearbyTabContent(
@@ -59,107 +62,300 @@ fun NearbyTabContent(
     onIntent: (NearbyIntent) -> Unit,
     onStartCall: (peerDeviceId: String, callType: CallType) -> Unit
 ) {
+    val isWifiReady = state.networkStatus.isLanReady
+    val networkHeading = if (isWifiReady) {
+        state.networkStatus.ssid?.takeIf { it.isNotBlank() } ?: "Local Wi-Fi"
+    } else {
+        "Not Connected"
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Outlined Sky-blue Search / Filter Field
         item {
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = { onIntent(NearbyIntent.UpdateSearchQuery(it)) },
-                placeholder = { Text("Search peers, tag, or Device ID...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                placeholder = { Text("Filter by name, device, or IP...", fontSize = 12.sp) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = LanLinkColors.SkyPrimary.copy(alpha = 0.85f),
+                        modifier = Modifier.size(19.dp)
+                    )
+                },
                 singleLine = true,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(24.dp),
+                colors = skyOutlinedFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
         }
 
-        if (state.onlinePeers.isEmpty() && state.offlineKnownPeers.isEmpty()) {
+        // Live Wi-Fi SSID Heading Row + Peer Count Badge (replaces static "ON THIS NETWORK")
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (isWifiReady) LanLinkColors.EmeraldOnline else LanLinkColors.AmberWarning)
+                    )
+                    Text(
+                        text = networkHeading.uppercase(),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = if (isWifiReady) {
+                        val n = state.onlinePeers.size
+                        "$n ${if (n == 1) "Peer" else "Peers"}"
+                    } else {
+                        "Offline"
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = LanLinkColors.SkyPrimary
+                )
+            }
+        }
+
+        if (!isWifiReady) {
             item {
                 Card(
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(28.dp),
+                            .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            Icons.Default.Radar,
-                            contentDescription = null,
-                            tint = LanLinkColors.SkyPrimary,
-                            modifier = Modifier.size(44.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(LanLinkColors.AmberWarning.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WifiOff,
+                                contentDescription = null,
+                                tint = LanLinkColors.AmberWarning,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Text("No Local Wi-Fi Detected", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         Text(
-                            text = if (state.networkStatus.isLanReady) {
-                                "Scanning local subnet..."
-                            } else {
-                                "Connect both devices to the same Wi-Fi"
-                            },
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
-                        )
-                        Text(
-                            text = "Open LanLink on another device on the same Wi-Fi router or hotspot to appear automatically via mDNS & UDP.",
+                            text = "Connect to a Wi-Fi router or local hotspot to discover nearby users offline.",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
-        }
-
-        if (state.onlinePeers.isNotEmpty()) {
+        } else if (state.onlinePeers.isEmpty()) {
             item {
-                SectionLabel("ONLINE ON THIS SUBNET (${state.onlinePeers.size})")
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(LanLinkColors.SkyPrimary.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Radar,
+                                contentDescription = null,
+                                tint = LanLinkColors.SkyPrimary,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Text("Scanning for nearby peers...", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(
+                            text = "Make sure other users have LanLink open on $networkHeading.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
+        } else {
             items(state.onlinePeers, key = { it.deviceId }) { peer ->
-                PeerCard(
+                NearbyPeerCard(
                     peer = peer,
                     onOpenChat = { onIntent(NearbyIntent.OpenPeerChat(peer.deviceId)) },
                     onStartVoiceCall = { onStartCall(peer.deviceId, CallType.VOICE) },
-                    onStartVideoCall = { onStartCall(peer.deviceId, CallType.VIDEO) },
-                    onToggleTrust = {
-                        val next = if (peer.trustState == PeerTrustState.TRUSTED) {
-                            PeerTrustState.NEW
-                        } else {
-                            PeerTrustState.TRUSTED
-                        }
-                        onIntent(NearbyIntent.SetPeerTrust(peer.deviceId, next))
-                    },
-                    onBlock = { onIntent(NearbyIntent.SetPeerTrust(peer.deviceId, PeerTrustState.BLOCKED)) }
+                    onStartVideoCall = { onStartCall(peer.deviceId, CallType.VIDEO) }
                 )
             }
         }
+    }
+}
 
-        if (state.offlineKnownPeers.isNotEmpty()) {
-            item {
-                Spacer(modifier = Modifier.height(6.dp))
-                SectionLabel("RECENT / OFFLINE PEERS (${state.offlineKnownPeers.size})")
-            }
-            items(state.offlineKnownPeers, key = { it.deviceId }) { peer ->
-                PeerCard(
-                    peer = peer,
-                    onOpenChat = { onIntent(NearbyIntent.OpenPeerChat(peer.deviceId)) },
-                    onStartVoiceCall = { onStartCall(peer.deviceId, CallType.VOICE) },
-                    onStartVideoCall = { onStartCall(peer.deviceId, CallType.VIDEO) },
-                    onToggleTrust = {
-                        val next = if (peer.trustState == PeerTrustState.TRUSTED) {
-                            PeerTrustState.NEW
-                        } else {
-                            PeerTrustState.TRUSTED
+@Composable
+private fun NearbyPeerCard(
+    peer: LanPeer,
+    onOpenChat: () -> Unit,
+    onStartVoiceCall: () -> Unit,
+    onStartVideoCall: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenChat)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                PeerAvatar(
+                    initials = peer.initials,
+                    colorPreset = peer.avatarColor,
+                    size = 48.dp,
+                    isOnline = peer.isOnline
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = peer.displayName,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (peer.trustState == PeerTrustState.NEW) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(LanLinkColors.SkyPrimary.copy(alpha = 0.15f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "NEW",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = LanLinkColors.SkyPrimary
+                                )
+                            }
                         }
-                        onIntent(NearbyIntent.SetPeerTrust(peer.deviceId, next))
-                    },
-                    onBlock = { onIntent(NearbyIntent.SetPeerTrust(peer.deviceId, PeerTrustState.BLOCKED)) }
+                    }
+                    if (peer.deviceTag.isNotBlank()) {
+                        Text(
+                            text = peer.deviceTag,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "${peer.ipAddress ?: "Offline"} • LAN",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = LanLinkColors.EmeraldOnline
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PeerQuickActionSquare(
+                    icon = Icons.Rounded.ChatBubble,
+                    bg = MaterialTheme.colorScheme.surfaceVariant,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    contentDescription = "Message",
+                    onClick = onOpenChat
+                )
+                PeerQuickActionSquare(
+                    icon = Icons.Rounded.Call,
+                    bg = MaterialTheme.colorScheme.surfaceVariant,
+                    tint = LanLinkColors.EmeraldOnline,
+                    contentDescription = "Voice Call",
+                    onClick = onStartVoiceCall
+                )
+                PeerQuickActionSquare(
+                    icon = Icons.Rounded.Videocam,
+                    bg = LanLinkColors.SkyPrimary.copy(alpha = 0.15f),
+                    tint = LanLinkColors.SkyPrimary,
+                    contentDescription = "Video Call",
+                    onClick = onStartVideoCall
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PeerQuickActionSquare(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    bg: Color,
+    tint: Color,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bg,
+        modifier = Modifier
+            .size(36.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
@@ -181,14 +377,14 @@ fun ChatsTabContent(
                 modifier = Modifier.padding(32.dp)
             ) {
                 Icon(
-                    Icons.Default.ChatBubbleOutline,
+                    imageVector = Icons.Rounded.ChatBubbleOutline,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(40.dp)
                 )
                 Text("No local chats yet", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Text(
-                    "Tap any peer on the Nearby tab to start an encrypted offline chat.",
+                    text = "Tap any peer on the Nearby tab to start an encrypted offline chat.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -197,133 +393,21 @@ fun ChatsTabContent(
         return
     }
 
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         items(allPeers, key = { it.deviceId }) { peer ->
             val lastMsg = state.latestMessagesByPeer[peer.deviceId]
-            ChatSummaryCard(peer = peer, lastMessage = lastMsg, onClick = { onOpenChat(peer.deviceId) })
-        }
-    }
-}
-
-@Composable
-private fun PeerCard(
-    peer: LanPeer,
-    onOpenChat: () -> Unit,
-    onStartVoiceCall: () -> Unit,
-    onStartVideoCall: () -> Unit,
-    onToggleTrust: () -> Unit,
-    onBlock: () -> Unit
-) {
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenChat)
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PeerAvatar(
-                    initials = peer.initials,
-                    colorPreset = peer.avatarColor,
-                    size = 46.dp,
-                    isOnline = peer.isOnline
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = peer.displayName,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        TrustBadge(peer.trustState)
-                    }
-                    Text(
-                        text = buildString {
-                            if (peer.deviceTag.isNotBlank()) append("${peer.deviceTag} • ")
-                            append(peer.ipAddress ?: "Offline")
-                        },
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = peer.deviceId,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = LanLinkColors.SkyPrimary
-                    )
-                }
-                if (peer.unreadCount > 0) {
-                    Badge(containerColor = LanLinkColors.SkyPrimary) {
-                        Text("${peer.unreadCount}", color = Color.White, fontSize = 10.sp)
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onToggleTrust, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.Default.VerifiedUser,
-                        contentDescription = "Trust Peer",
-                        tint = if (peer.trustState == PeerTrustState.TRUSTED) {
-                            LanLinkColors.EmeraldOnline
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                IconButton(onClick = onBlock, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.Default.Block,
-                        contentDescription = "Block Peer",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onStartVoiceCall,
-                    enabled = peer.hasReachableEndpoint,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Call,
-                        contentDescription = "Voice Call",
-                        tint = if (peer.hasReachableEndpoint) LanLinkColors.EmeraldOnline else Color.Gray,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onStartVideoCall,
-                    enabled = peer.hasReachableEndpoint,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Videocam,
-                        contentDescription = "Video Call",
-                        tint = if (peer.hasReachableEndpoint) LanLinkColors.SkyPrimary else Color.Gray,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+            ChatSummaryCard(
+                peer = peer,
+                lastMessage = lastMsg,
+                timeText = lastMsg?.let { timeFmt.format(Date(it.createdAtMs)) }.orEmpty(),
+                onClick = { onOpenChat(peer.deviceId) }
+            )
         }
     }
 }
@@ -332,21 +416,21 @@ private fun PeerCard(
 private fun ChatSummaryCard(
     peer: LanPeer,
     lastMessage: ChatMessage?,
+    timeText: String,
     onClick: () -> Unit
 ) {
     val preview = when (lastMessage?.type) {
         MessageType.TEXT -> lastMessage.textContent.orEmpty()
         MessageType.VOICE_NOTE -> "Voice note (${(lastMessage.voiceNote?.durationMs ?: 0L) / 1000}s)"
-        MessageType.CIRCULAR_VIDEO_NOTE -> "Circular video note"
-        MessageType.IMAGE -> "Photo • ${lastMessage.attachment?.fileName.orEmpty()}"
-        MessageType.VIDEO -> "Video • ${lastMessage.attachment?.fileName.orEmpty()}"
-        MessageType.FILE -> "File • ${lastMessage.attachment?.fileName.orEmpty()}"
+        MessageType.CIRCULAR_VIDEO_NOTE -> "Video note (${(lastMessage.videoNote?.durationMs ?: 0L) / 1000}s)"
+        MessageType.IMAGE, MessageType.VIDEO, MessageType.FILE -> "File: ${lastMessage.attachment?.fileName.orEmpty()}"
         null -> "Tap to message"
     }
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -359,43 +443,62 @@ private fun ChatSummaryCard(
             PeerAvatar(
                 initials = peer.initials,
                 colorPreset = peer.avatarColor,
-                size = 46.dp,
+                size = 48.dp,
                 isOnline = peer.isOnline
             )
             Column(modifier = Modifier.weight(1f)) {
-                Text(peer.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
-                Text(
-                    text = preview,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (peer.unreadCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Badge(containerColor = LanLinkColors.SkyPrimary) {
-                        Text("${peer.unreadCount}", color = Color.White, fontSize = 10.sp)
+                    Text(
+                        text = peer.displayName,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (timeText.isNotEmpty()) {
+                        Text(
+                            text = timeText,
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = preview,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (peer.unreadCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(LanLinkColors.SkyPrimary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${peer.unreadCount}",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
         }
     }
-}
-
-@Composable
-private fun SectionLabel(text: String) {
-    Text(
-        text = text,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.8.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
-    )
 }

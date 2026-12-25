@@ -111,9 +111,48 @@ class LanWebRtcCallEngine(
     private var callStartedAtMs: Long = 0L
     private var ringTimeoutJob: Job? = null
 
+    @Volatile private var currentVideoQuality = com.lanlink.domain.model.CallVideoQuality.HIGHEST
+    @Volatile private var currentAudioQuality = com.lanlink.domain.model.CallAudioQuality.HIGHEST
+
     init {
         subscribeControlSignals()
         subscribeAudioRouteChanges()
+        subscribeQualitySettings()
+    }
+
+    private fun subscribeQualitySettings() {
+        scope.launch {
+            identityTrustRepository.observeLocalProfile().collect { profile ->
+                val videoChanged = currentVideoQuality != profile.videoQuality
+                val audioChanged = currentAudioQuality != profile.audioQuality
+                currentVideoQuality = profile.videoQuality
+                currentAudioQuality = profile.audioQuality
+                if (videoChanged) {
+                    runCatching {
+                        videoCapturer?.changeCaptureFormat(
+                            profile.videoQuality.widthPx,
+                            profile.videoQuality.heightPx,
+                            profile.videoQuality.fps
+                        )
+                    }
+                    applySenderBitrate("video", profile.videoQuality.maxBitrateBps)
+                }
+                if (audioChanged) {
+                    applySenderBitrate("audio", profile.audioQuality.maxBitrateBps)
+                }
+            }
+        }
+    }
+
+    private fun applySenderBitrate(mediaKind: String, maxBitrateBps: Int) {
+        val pc = peerConnection ?: return
+        runCatching {
+            pc.senders.firstOrNull { it.track()?.kind() == mediaKind }?.let { sender ->
+                val params = sender.parameters
+                params.encodings.forEach { enc -> enc.maxBitrateBps = maxBitrateBps }
+                sender.parameters = params
+            }
+        }
     }
 
     private fun subscribeControlSignals() {
@@ -689,6 +728,7 @@ class LanWebRtcCallEngine(
         localAudioSource = audioSource
         localAudioTrack = audioTrack
         pc.addTrack(audioTrack, listOf("lanlink_stream"))
+        applySenderBitrate("audio", currentAudioQuality.maxBitrateBps)
     }
 
     private fun addLocalVideoTrack(pc: PeerConnection, useFrontCamera: Boolean) {
@@ -699,7 +739,8 @@ class LanWebRtcCallEngine(
         val textureHelper = SurfaceTextureHelper.create("LanLinkCameraThread", egl.eglBaseContext)
         val videoSource = factory.createVideoSource(capturer.isScreencast)
         capturer.initialize(textureHelper, context.applicationContext, videoSource.capturerObserver)
-        capturer.startCapture(VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_FPS)
+        val q = currentVideoQuality
+        capturer.startCapture(q.widthPx, q.heightPx, q.fps)
 
         val videoTrack = factory.createVideoTrack("lanlink_video_0", videoSource)
         videoTrack.setEnabled(true)
@@ -710,6 +751,7 @@ class LanWebRtcCallEngine(
         localVideoSource = videoSource
         localVideoTrack = videoTrack
         pc.addTrack(videoTrack, listOf("lanlink_stream"))
+        applySenderBitrate("video", q.maxBitrateBps)
     }
 
     private fun createCameraCapturer(preferFront: Boolean): CameraVideoCapturer? {

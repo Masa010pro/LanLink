@@ -2,18 +2,23 @@ package com.lanlink.ui.viewmodel
 
 import androidx.lifecycle.viewModelScope
 import com.lanlink.data.repository.IdentityTrustRepository
+import com.lanlink.data.storage.LanFileStorage
 import com.lanlink.domain.model.AvatarColorPreset
 import com.lanlink.domain.model.LocalProfile
+import com.lanlink.domain.model.ThemeMode
+import com.lanlink.service.LanLinkSessionCoordinator
 import com.lanlink.ui.mvi.MviViewModel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 data class OnboardingUiState(
     val displayName: String = "",
-    val deviceTag: String = "",
-    val selectedColor: AvatarColorPreset = AvatarColorPreset.SKY_INDIGO,
+    val avatarPhotoPath: String? = null,
     val initialsPreview: String = "LL",
-    val deviceId: String = "",
-    val publicKeyFingerprintHex: String = "",
+    val displayDeviceId: String = "LN-OFFLINE-0000",
+    val localIpv4: String? = null,
+    val isWifiConnected: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val isReady: Boolean = false,
     val validationError: String? = null
 ) {
@@ -23,42 +28,54 @@ data class OnboardingUiState(
 
 sealed interface OnboardingIntent {
     data class UpdateDisplayName(val value: String) : OnboardingIntent
-    data class UpdateDeviceTag(val value: String) : OnboardingIntent
-    data class SelectAvatarColor(val color: AvatarColorPreset) : OnboardingIntent
+    data class UploadAvatarPhoto(val sourceUri: String) : OnboardingIntent
+    data object RemoveAvatarPhoto : OnboardingIntent
+    data object CycleThemeMode : OnboardingIntent
     data object CopyDeviceId : OnboardingIntent
     data object CompleteSetup : OnboardingIntent
 }
 
 sealed interface OnboardingEffect {
     data class CopyToClipboard(val text: String) : OnboardingEffect
+    data class ShowToast(val message: String) : OnboardingEffect
     data object NavigateToMain : OnboardingEffect
 }
 
 /**
- * Connects directly to Screen 1: One-Time Local Profile Setup.
+ * Connects directly to Screen 1: Minimalist One-Time Local Setup.
  */
 class OnboardingViewModel(
-    private val identityTrustRepository: IdentityTrustRepository
+    private val identityTrustRepository: IdentityTrustRepository,
+    private val fileStorage: LanFileStorage,
+    private val sessionCoordinator: LanLinkSessionCoordinator
 ) : MviViewModel<OnboardingUiState, OnboardingIntent, OnboardingEffect>(OnboardingUiState()) {
 
     init {
         viewModelScope.launch {
-            val keys = identityTrustRepository.getIdentityKeys()
-            identityTrustRepository.observeLocalProfile().collect { profile ->
-                setState {
-                    copy(
-                        displayName = if (displayName.isEmpty()) profile.displayName else displayName,
-                        deviceTag = if (deviceTag.isEmpty()) profile.deviceTag else deviceTag,
-                        selectedColor = profile.avatarColor,
-                        initialsPreview = LocalProfile.computeInitials(
-                            if (displayName.isEmpty()) profile.displayName else displayName
-                        ),
-                        deviceId = keys.deviceId,
-                        publicKeyFingerprintHex = keys.publicKeyFingerprintHex,
-                        isReady = true
-                    )
+            identityTrustRepository.getIdentityKeys()
+            combine(
+                identityTrustRepository.observeLocalProfile(),
+                sessionCoordinator.networkStatus
+            ) { profile, net -> profile to net }
+                .collect { (profile, net) ->
+                    val nameToShow = if (currentState.isReady && currentState.displayName.isNotEmpty()) {
+                        currentState.displayName
+                    } else {
+                        profile.displayName
+                    }
+                    setState {
+                        copy(
+                            displayName = nameToShow,
+                            avatarPhotoPath = profile.avatarPhotoPath,
+                            initialsPreview = LocalProfile.computeInitials(nameToShow),
+                            displayDeviceId = net.ipv4DisplayDeviceId,
+                            localIpv4 = net.localIpv4,
+                            isWifiConnected = net.isLanReady,
+                            themeMode = profile.themeMode,
+                            isReady = true
+                        )
+                    }
                 }
-            }
         }
     }
 
@@ -74,27 +91,40 @@ class OnboardingViewModel(
                     )
                 }
             }
-            is OnboardingIntent.UpdateDeviceTag -> {
-                setState { copy(deviceTag = intent.value.take(LocalProfile.MAX_DEVICE_TAG_LENGTH)) }
+            is OnboardingIntent.UploadAvatarPhoto -> viewModelScope.launch {
+                runCatching {
+                    val savedPath = fileStorage.saveUserPickedImage(intent.sourceUri, "profile_avatar")
+                    currentState.avatarPhotoPath?.let { old -> fileStorage.deleteFileQuietly(old) }
+                    identityTrustRepository.setAvatarPhotoPath(savedPath)
+                    emitEffect(OnboardingEffect.ShowToast("Profile picture updated"))
+                }.onFailure {
+                    emitEffect(OnboardingEffect.ShowToast("Unable to load selected photo"))
+                }
             }
-            is OnboardingIntent.SelectAvatarColor -> {
-                setState { copy(selectedColor = intent.color) }
+            OnboardingIntent.RemoveAvatarPhoto -> viewModelScope.launch {
+                currentState.avatarPhotoPath?.let { old -> fileStorage.deleteFileQuietly(old) }
+                identityTrustRepository.setAvatarPhotoPath(null)
+                emitEffect(OnboardingEffect.ShowToast("Profile photo removed"))
+            }
+            OnboardingIntent.CycleThemeMode -> viewModelScope.launch {
+                val order = ThemeMode.entries
+                val next = order[(order.indexOf(currentState.themeMode) + 1) % order.size]
+                identityTrustRepository.setThemeMode(next)
+                emitEffect(OnboardingEffect.ShowToast("Theme: ${next.name.lowercase().replaceFirstChar { it.uppercase() }}"))
             }
             OnboardingIntent.CopyDeviceId -> {
-                if (currentState.deviceId.isNotBlank()) {
-                    emitEffect(OnboardingEffect.CopyToClipboard(currentState.deviceId))
-                }
+                emitEffect(OnboardingEffect.CopyToClipboard(currentState.displayDeviceId))
             }
             OnboardingIntent.CompleteSetup -> {
                 if (!currentState.canJoin) {
-                    setState { copy(validationError = "Please enter a display name") }
+                    setState { copy(validationError = "Please enter your Full Name") }
                     return
                 }
                 viewModelScope.launch {
                     identityTrustRepository.saveLocalProfile(
                         displayName = currentState.displayName,
-                        deviceTag = currentState.deviceTag,
-                        avatarColor = currentState.selectedColor,
+                        deviceTag = android.os.Build.MODEL.orEmpty(),
+                        avatarColor = AvatarColorPreset.SKY_INDIGO,
                         markOnboarded = true
                     )
                     emitEffect(OnboardingEffect.NavigateToMain)

@@ -188,4 +188,18 @@ class LanCryptoAndSecurityTest {
         assertTrue(VoiceNoteEngine.normalizeAmplitude(0) == 0.1f)
         assertTrue(VoiceNoteEngine.normalizeAmplitude(32767) == 1.0f)
     }
+
+    @Test
+    fun ipv4DisplayDeviceId_and_notificationPreferences_workCorrectly() {
+        assertEquals("LN-C0A8-012A", LocalProfile.deriveDisplayIdFromIpv4("192.168.1.42"))
+        assertEquals("LN-0A00-0001", LocalProfile.deriveDisplayIdFromIpv4("10.0.0.1"))
+        assertEquals("LN-OFFLINE-0000", LocalProfile.deriveDisplayIdFromIpv4(null))
+
+        val prefs = com.lanlink.domain.model.NotificationPreferences(masterEnabled = true, calls = true, others = false)
+        assertTrue(prefs.isCategoryActive(com.lanlink.domain.model.NotificationCategory.CALLS))
+        assertFalse(prefs.isCategoryActive(com.lanlink.domain.model.NotificationCategory.OTHERS))
+
+        val mutedAll = prefs.copy(masterEnabled = false)
+        assertFalse(mutedAll.isCategoryActive(com.lanlink.domain.model.NotificationCategory.CALLS))
+    }
 }

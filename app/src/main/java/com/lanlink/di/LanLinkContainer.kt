@@ -22,6 +22,7 @@ import com.lanlink.network.media.CircularVideoNoteEngine
 import com.lanlink.network.media.VoiceNoteEngine
 import com.lanlink.network.transfer.FileTransferEngine
 import com.lanlink.service.LanLinkSessionCoordinator
+import com.lanlink.service.LanNotificationManager
 import com.lanlink.ui.viewmodel.CallViewModel
 import com.lanlink.ui.viewmodel.ChatViewModel
 import com.lanlink.ui.viewmodel.NearbyViewModel
@@ -42,6 +43,7 @@ class LanLinkContainer(context: Context) {
     val database: LanLinkDatabase = LanLinkDatabase.create(appContext)
     val identityDataStore = IdentityDataStore(appContext)
     val fileStorage: LanFileStorage = ScopedStorageManager(appContext)
+    val notificationManager = LanNotificationManager(appContext)
 
     val identityTrustRepository: IdentityTrustRepository =
         LocalIdentityTrustRepository(identityDataStore, database.peerDao())
@@ -106,18 +108,41 @@ class LanLinkContainer(context: Context) {
     )
 
     // ViewModel Factories
-    fun createOnboardingViewModel() = OnboardingViewModel(identityTrustRepository)
-    fun createNearbyViewModel() = NearbyViewModel(identityTrustRepository, chatRepository, sessionCoordinator)
+    fun createOnboardingViewModel() = OnboardingViewModel(
+        identityTrustRepository = identityTrustRepository,
+        fileStorage = fileStorage,
+        sessionCoordinator = sessionCoordinator
+    )
+
+    fun createNearbyViewModel() = NearbyViewModel(
+        identityTrustRepository = identityTrustRepository,
+        chatRepository = chatRepository,
+        sessionCoordinator = sessionCoordinator
+    )
+
     fun createChatViewModel(peerDeviceId: String) = ChatViewModel(
         peerDeviceId = peerDeviceId,
         identityTrustRepository = identityTrustRepository,
         chatRepository = chatRepository,
         transferRepository = transferRepository,
+        fileStorage = fileStorage,
         controlChannel = controlChannelEngine,
         fileTransferEngine = fileTransferEngine,
         voiceNoteEngine = voiceNoteEngine,
-        circularVideoNoteEngine = circularVideoNoteEngine
+        circularVideoNoteEngine = circularVideoNoteEngine,
+        sessionCoordinator = sessionCoordinator
     )
-    fun createCallViewModel() = CallViewModel(callEngine, callLogRepository)
-    fun createSettingsViewModel() = SettingsViewModel(identityTrustRepository, sessionCoordinator)
+
+    fun createCallViewModel() = CallViewModel(
+        callEngine = callEngine,
+        callLogRepository = callLogRepository,
+        identityTrustRepository = identityTrustRepository
+    )
+
+    fun createSettingsViewModel() = SettingsViewModel(
+        identityTrustRepository = identityTrustRepository,
+        callLogRepository = callLogRepository,
+        fileStorage = fileStorage,
+        sessionCoordinator = sessionCoordinator
+    )
 }

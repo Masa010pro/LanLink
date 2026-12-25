@@ -8,22 +8,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.lanlink.domain.model.AvatarColorPreset
+import com.lanlink.domain.model.ThemeMode
 
 object LanLinkColors {
     val SurfaceDark = Color(0xFF0B0F14)
     val CardDark = Color(0xFF131A24)
     val ElevatedDark = Color(0xFF1B2533)
-    val BorderDark = Color(0xFF243041)
+    val BorderDark = Color(0xFF1E293B)
 
     val SurfaceLight = Color(0xFFF4F6F9)
     val CardLight = Color(0xFFFFFFFF)
     val BorderLight = Color(0xFFE2E8F0)
 
     val SkyPrimary = Color(0xFF0EA5E9)
-    val BlueAccent = Color(0xFF2563EB)
+    val SkyLight = Color(0xFF38BDF8)
+    val BlueAccent = Color(0xFF0EA5E9)
     val EmeraldOnline = Color(0xFF10B981)
     val AmberWarning = Color(0xFFF59E0B)
     val RoseDanger = Color(0xFFF43F5E)
+    val PurpleAccent = Color(0xFF8B5CF6)
 }
 
 private val DarkColors = darkColorScheme(
@@ -43,7 +46,7 @@ private val DarkColors = darkColorScheme(
 )
 
 private val LightColors = lightColorScheme(
-    primary = LanLinkColors.BlueAccent,
+    primary = LanLinkColors.SkyPrimary,
     onPrimary = Color.White,
     secondary = LanLinkColors.EmeraldOnline,
     onSecondary = Color.White,
@@ -66,11 +69,16 @@ fun AvatarColorPreset.toGradientBrush(): Brush {
 
 @Composable
 fun LanLinkTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
     content: @Composable () -> Unit
 ) {
+    val useDark = when (themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+    }
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = if (useDark) DarkColors else LightColors,
         content = content
     )
 }

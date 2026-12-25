@@ -279,6 +279,8 @@ class ControlChannelEngine(
         identityTrustRepository.clearUnreadCount(peerDeviceId)
         val unreadIds = chatRepository.markIncomingThreadRead(peerDeviceId)
         if (unreadIds.isEmpty()) return
+        val profile = identityTrustRepository.observeLocalProfile().first()
+        if (!profile.readReceiptsEnabled) return
         val keys = identityTrustRepository.getIdentityKeys()
         val envelope = ControlEnvelope(
             type = EnvelopeType.ACK_READ,
@@ -543,8 +545,13 @@ class ControlChannelEngine(
                 if (inserted && !isThreadOpen) {
                     identityTrustRepository.incrementUnreadCount(peerId)
                 }
-                // Always send ACK_DELIVERED (idempotent for retries)
-                val ackType = if (isThreadOpen) EnvelopeType.ACK_READ else EnvelopeType.ACK_DELIVERED
+                // Always send ACK_DELIVERED (idempotent for retries); upgrade to ACK_READ only when readReceiptsEnabled
+                val profile = identityTrustRepository.observeLocalProfile().first()
+                val ackType = if (isThreadOpen && profile.readReceiptsEnabled) {
+                    EnvelopeType.ACK_READ
+                } else {
+                    EnvelopeType.ACK_DELIVERED
+                }
                 val ackEnvelope = ControlEnvelope(
                     type = ackType,
                     messageId = UUID.randomUUID().toString(),

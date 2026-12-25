@@ -4,10 +4,14 @@ import com.lanlink.data.local.db.PeerDao
 import com.lanlink.data.local.db.PeerEntity
 import com.lanlink.data.local.prefs.IdentityDataStore
 import com.lanlink.domain.model.AvatarColorPreset
+import com.lanlink.domain.model.CallAudioQuality
+import com.lanlink.domain.model.CallVideoQuality
 import com.lanlink.domain.model.DeviceIdentityKeys
 import com.lanlink.domain.model.LanPeer
 import com.lanlink.domain.model.LocalProfile
+import com.lanlink.domain.model.NotificationCategory
 import com.lanlink.domain.model.PeerTrustState
+import com.lanlink.domain.model.ThemeMode
 import com.lanlink.domain.security.LanCrypto
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -16,7 +20,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * Manages the local device's one-time cryptographic identity, profile metadata,
- * and local Peer Trust/Block policies.
+ * Account & App settings, and local Peer Trust/Block policies.
  */
 interface IdentityTrustRepository {
     suspend fun getIdentityKeys(): DeviceIdentityKeys
@@ -27,9 +31,21 @@ interface IdentityTrustRepository {
         avatarColor: AvatarColorPreset,
         markOnboarded: Boolean = true
     )
+    suspend fun setAvatarPhotoPath(path: String?)
     suspend fun setDiscoverable(discoverable: Boolean)
     suspend fun setAutoAcceptTrustedFiles(enabled: Boolean)
     suspend fun setAutoAcceptTrustedCalls(enabled: Boolean)
+    suspend fun setReadReceipts(enabled: Boolean)
+    suspend fun setNotificationsMaster(enabled: Boolean)
+    suspend fun setNotificationCategory(category: NotificationCategory, enabled: Boolean)
+    suspend fun setCallBackgroundPath(isVideo: Boolean, path: String?)
+    suspend fun setKeepInBackground(enabled: Boolean)
+    suspend fun setAutoScan(enabled: Boolean)
+    suspend fun setVideoQuality(quality: CallVideoQuality)
+    suspend fun setAudioQuality(quality: CallAudioQuality)
+    suspend fun setSaveToGallery(enabled: Boolean)
+    suspend fun setSaveToFiles(enabled: Boolean)
+    suspend fun setThemeMode(mode: ThemeMode)
 
     fun observePeers(): Flow<List<LanPeer>>
     fun observePeer(deviceId: String): Flow<LanPeer?>
@@ -84,17 +100,23 @@ class LocalIdentityTrustRepository(
         identityDataStore.saveProfile(displayName, deviceTag, avatarColor, markOnboarded)
     }
 
-    override suspend fun setDiscoverable(discoverable: Boolean) {
-        identityDataStore.setDiscoverable(discoverable)
-    }
-
-    override suspend fun setAutoAcceptTrustedFiles(enabled: Boolean) {
-        identityDataStore.setAutoAcceptTrustedFiles(enabled)
-    }
-
-    override suspend fun setAutoAcceptTrustedCalls(enabled: Boolean) {
-        identityDataStore.setAutoAcceptTrustedCalls(enabled)
-    }
+    override suspend fun setAvatarPhotoPath(path: String?) = identityDataStore.setAvatarPhotoPath(path)
+    override suspend fun setDiscoverable(discoverable: Boolean) = identityDataStore.setDiscoverable(discoverable)
+    override suspend fun setAutoAcceptTrustedFiles(enabled: Boolean) = identityDataStore.setAutoAcceptTrustedFiles(enabled)
+    override suspend fun setAutoAcceptTrustedCalls(enabled: Boolean) = identityDataStore.setAutoAcceptTrustedCalls(enabled)
+    override suspend fun setReadReceipts(enabled: Boolean) = identityDataStore.setReadReceipts(enabled)
+    override suspend fun setNotificationsMaster(enabled: Boolean) = identityDataStore.setNotificationsMaster(enabled)
+    override suspend fun setNotificationCategory(category: NotificationCategory, enabled: Boolean) =
+        identityDataStore.setNotificationCategory(category, enabled)
+    override suspend fun setCallBackgroundPath(isVideo: Boolean, path: String?) =
+        identityDataStore.setCallBackgroundPath(isVideo, path)
+    override suspend fun setKeepInBackground(enabled: Boolean) = identityDataStore.setKeepInBackground(enabled)
+    override suspend fun setAutoScan(enabled: Boolean) = identityDataStore.setAutoScan(enabled)
+    override suspend fun setVideoQuality(quality: CallVideoQuality) = identityDataStore.setVideoQuality(quality)
+    override suspend fun setAudioQuality(quality: CallAudioQuality) = identityDataStore.setAudioQuality(quality)
+    override suspend fun setSaveToGallery(enabled: Boolean) = identityDataStore.setSaveToGallery(enabled)
+    override suspend fun setSaveToFiles(enabled: Boolean) = identityDataStore.setSaveToFiles(enabled)
+    override suspend fun setThemeMode(mode: ThemeMode) = identityDataStore.setThemeMode(mode)
 
     override fun observePeers(): Flow<List<LanPeer>> =
         peerDao.observeAllPeers().map { list -> list.map { it.toDomain() } }
@@ -118,12 +140,6 @@ class LocalIdentityTrustRepository(
         peerDao.updateTrustState(deviceId, trustState)
     }
 
-    /**
-     * Validates that the advertised public key actually derives the claimed Device ID,
-     * prevents key substitution attacks (TOFU pinning), and updates peer endpoint state.
-     *
-     * @return true if the peer transitioned from offline/new to online or changed endpoint.
-     */
     override suspend fun upsertDiscoveredPeer(
         deviceId: String,
         displayName: String,
@@ -144,7 +160,6 @@ class LocalIdentityTrustRepository(
 
         val existing = peerDao.getPeer(deviceId)
         if (existing != null && existing.publicKeyFingerprintHex != fingerprint) {
-            // Key mismatch for an existing pinned Device ID — reject spoofed advertisement!
             return false
         }
 

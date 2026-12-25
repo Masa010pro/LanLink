@@ -143,8 +143,8 @@ class LanDiscoveryEngine(
             return
         }
 
-        // In Stealth Mode we do not broadcast presence or hold MulticastLock; local history stays readable.
-        if (!profile.isDiscoverable) {
+        // In Stealth Mode or when Auto Scan is disabled, do not broadcast/scan; local history stays readable.
+        if (!profile.isDiscoverable || !profile.autoScan) {
             return
         }
 

@@ -788,14 +788,17 @@ class FileTransferEngine(
                 }
 
                 val msg = chatRepository.getMessage(record.messageId)
-                val exportToDownloads = msg?.type != MessageType.VOICE_NOTE &&
-                    msg?.type != MessageType.CIRCULAR_VIDEO_NOTE
+                val isInlineNote = msg?.type == MessageType.VOICE_NOTE ||
+                    msg?.type == MessageType.CIRCULAR_VIDEO_NOTE
+                val exportToGallery = !isInlineNote && profile.saveToGallery
+                val exportToDownloads = !isInlineNote && profile.saveToFiles
                 val finalLocalUri = fileStorage.finalizeReceivedFile(
                     partialFile = partialFile,
                     transferId = transferId,
                     fileName = record.fileName,
                     mimeType = record.mimeType,
-                    exportToDownloads = exportToDownloads
+                    exportToDownloads = exportToDownloads,
+                    exportToGallery = exportToGallery
                 )
 
                 encrypted.writeFrame(VERIFY_OK.toByteArray(Charsets.UTF_8))

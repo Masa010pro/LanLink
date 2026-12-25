@@ -14,16 +14,25 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
-    <!-- Android 13+ (API 33+) local Wi-Fi / mDNS peer discovery without location access -->
+    <!-- Android 13+ (API 33+) local Wi-Fi / mDNS peer discovery -->
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
-        android:usesPermissionFlags="neverForLocation"
         tools:targetApi="tiramisu" />
 
-    <!-- Android 12 and below (API <= 32) required to read current Wi-Fi SSID -->
+    <!-- Required by Android to read the live Wi-Fi SSID name (e.g. Studio_5G) across API 26-35 -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- Storage Settings (Save Media to Gallery / Documents to Phone Files) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <!-- Voice notes, circular video notes, and direct LAN voice/video calls -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -32,8 +41,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- Android 13+ runtime notification permission for calls, incoming files, and FGS -->
+    <!-- Android 13+ runtime notifications & full-screen incoming LAN call alerts -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <!-- Android 14+ (API 34+) Foreground Service & typed FGS permissions -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

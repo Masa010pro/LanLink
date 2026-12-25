@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.lanlink.domain.model.LocalUsageSummary
 import com.lanlink.domain.security.LanCrypto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,10 +27,10 @@ data class ResolvedSourceFile(
 
 /**
  * Android 14+ Scoped Storage manager for LanLink.
- * - Reads user-picked documents/images/videos via ContentResolver (no legacy storage permissions).
- * - Maintains resumable partial files in app-private storage during transfers.
- * - Commits verified incoming files to MediaStore (Downloads/LanLink or Movies/Pictures) or
- *   app-private media folders for voice/video notes.
+ * - Copies user-uploaded profile photos and separate Audio/Video call background photos locally.
+ * - Exports incoming media to Phone Gallery (MediaStore.Images / MediaStore.Video) or
+ *   documents to Phone Files (Downloads/LanLink) based on Storage Settings.
+ * - Calculates real local storage footprint for Usage History and clears local media cache safely.
  */
 interface LanFileStorage {
     fun getPartialTransferFile(transferId: String): File
@@ -44,8 +45,13 @@ interface LanFileStorage {
         transferId: String,
         fileName: String,
         mimeType: String,
-        exportToDownloads: Boolean
+        exportToDownloads: Boolean,
+        exportToGallery: Boolean = false
     ): String
+    suspend fun saveUserPickedImage(sourceUriString: String, targetName: String): String
+    suspend fun exportExistingFileToDevice(sourcePathOrUri: String, fileName: String, mimeType: String): String?
+    suspend fun computeDiskUsage(videoCallsCount: Int, audioCallsCount: Int): LocalUsageSummary
+    suspend fun clearLocalMediaCache()
     fun deleteFileQuietly(pathOrUri: String?)
 }
 
@@ -63,22 +69,32 @@ class ScopedStorageManager(private val context: Context) : LanFileStorage {
     private val videoNotesDir: File
         get() = File(context.filesDir, "media/video_notes").apply { mkdirs() }
 
-    override fun getPartialTransferFile(transferId: String): File {
-        val safeId = sanitizeFilename(transferId)
-        return File(partialDir, "$safeId.part")
-    }
+    private val userImagesDir: File
+        get() = File(context.filesDir, "profile_and_themes").apply { mkdirs() }
 
-    override fun getVoiceNoteOutputFile(messageId: String): File {
-        return File(voiceNotesDir, "vn_${sanitizeFilename(messageId)}.m4a")
-    }
+    override fun getPartialTransferFile(transferId: String): File =
+        File(partialDir, "${sanitizeFilename(transferId)}.part")
 
-    override fun getVideoNoteOutputFile(messageId: String): File {
-        return File(videoNotesDir, "cvn_${sanitizeFilename(messageId)}.mp4")
-    }
+    override fun getVoiceNoteOutputFile(messageId: String): File =
+        File(voiceNotesDir, "vn_${sanitizeFilename(messageId)}.m4a")
 
-    override fun getReceivedMediaFile(transferId: String, fileName: String): File {
-        return File(receivedDir, "${sanitizeFilename(transferId)}_${sanitizeFilename(fileName)}")
-    }
+    override fun getVideoNoteOutputFile(messageId: String): File =
+        File(videoNotesDir, "cvn_${sanitizeFilename(messageId)}.mp4")
+
+    override fun getReceivedMediaFile(transferId: String, fileName: String): File =
+        File(receivedDir, "${sanitizeFilename(transferId)}_${sanitizeFilename(fileName)}")
+
+    override suspend fun saveUserPickedImage(sourceUriString: String, targetName: String): String =
+        withContext(Dispatchers.IO) {
+            val uri = Uri.parse(sourceUriString)
+            val destFile = File(userImagesDir, "${sanitizeFilename(targetName)}_${System.currentTimeMillis()}.jpg")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            } ?: throw IllegalStateException("Cannot read selected image")
+            destFile.absolutePath
+        }
 
     override suspend fun inspectFile(uriOrPath: String): ResolvedSourceFile = withContext(Dispatchers.IO) {
         val directFile = File(uriOrPath)
@@ -158,33 +174,23 @@ class ScopedStorageManager(private val context: Context) : LanFileStorage {
         transferId: String,
         fileName: String,
         mimeType: String,
-        exportToDownloads: Boolean
+        exportToDownloads: Boolean,
+        exportToGallery: Boolean
     ): String = withContext(Dispatchers.IO) {
         val safeName = sanitizeFilename(fileName)
-        if (exportToDownloads && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-                put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/LanLink")
-                put(MediaStore.Downloads.IS_PENDING, 1)
+        val isVisualMedia = mimeType.startsWith("image/") || mimeType.startsWith("video/")
+
+        if (exportToGallery && isVisualMedia && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            exportFileToMediaStore(partialFile, safeName, mimeType, toGallery = true)?.let { uriStr ->
+                partialFile.delete()
+                return@withContext uriStr
             }
-            val resolver = context.contentResolver
-            val insertedUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            if (insertedUri != null) {
-                try {
-                    resolver.openOutputStream(insertedUri)?.use { out ->
-                        FileInputStream(partialFile).use { input ->
-                            input.copyTo(out, bufferSize = 128 * 1024)
-                        }
-                    }
-                    values.clear()
-                    values.put(MediaStore.Downloads.IS_PENDING, 0)
-                    resolver.update(insertedUri, values, null, null)
-                    partialFile.delete()
-                    return@withContext insertedUri.toString()
-                } catch (_: Exception) {
-                    resolver.delete(insertedUri, null, null)
-                }
+        }
+
+        if (exportToDownloads && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            exportFileToMediaStore(partialFile, safeName, mimeType, toGallery = false)?.let { uriStr ->
+                partialFile.delete()
+                return@withContext uriStr
             }
         }
 
@@ -200,6 +206,60 @@ class ScopedStorageManager(private val context: Context) : LanFileStorage {
         target.absolutePath
     }
 
+    override suspend fun exportExistingFileToDevice(
+        sourcePathOrUri: String,
+        fileName: String,
+        mimeType: String
+    ): String? = withContext(Dispatchers.IO) {
+        val file = File(sourcePathOrUri)
+        if (!file.exists()) return@withContext sourcePathOrUri
+        val isVisualMedia = mimeType.startsWith("image/") || mimeType.startsWith("video/")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            exportFileToMediaStore(file, sanitizeFilename(fileName), mimeType, toGallery = isVisualMedia)
+        } else {
+            file.absolutePath
+        }
+    }
+
+    override suspend fun computeDiskUsage(
+        videoCallsCount: Int,
+        audioCallsCount: Int
+    ): LocalUsageSummary = withContext(Dispatchers.IO) {
+        var mediaBytes = 0L
+        var docsBytes = 0L
+        var otherBytes = 0L
+
+        receivedDir.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            val mime = guessMimeType(file.name)
+            if (mime.startsWith("image/") || mime.startsWith("video/")) {
+                mediaBytes += file.length()
+            } else {
+                docsBytes += file.length()
+            }
+        }
+        mediaBytes += directoryBytes(videoNotesDir)
+        otherBytes += directoryBytes(voiceNotesDir) + directoryBytes(partialDir)
+
+        val dbFile = context.getDatabasePath("lanlink_offline.db")
+        val callsBytes = if (dbFile.exists()) dbFile.length() else 0L
+
+        LocalUsageSummary(
+            videoCallsCount = videoCallsCount,
+            audioCallsCount = audioCallsCount,
+            callsSpaceMB = bytesToMb(callsBytes),
+            mediaSpaceMB = bytesToMb(mediaBytes),
+            docsSpaceMB = bytesToMb(docsBytes),
+            otherSpaceMB = bytesToMb(otherBytes)
+        )
+    }
+
+    override suspend fun clearLocalMediaCache() = withContext(Dispatchers.IO) {
+        listOf(receivedDir, partialDir, voiceNotesDir, videoNotesDir).forEach { dir ->
+            dir.listFiles()?.forEach { runCatching { it.delete() } }
+        }
+    }
+
     override fun deleteFileQuietly(pathOrUri: String?) {
         if (pathOrUri.isNullOrBlank()) return
         runCatching {
@@ -207,6 +267,58 @@ class ScopedStorageManager(private val context: Context) : LanFileStorage {
             if (file.exists()) file.delete()
         }
     }
+
+    private fun exportFileToMediaStore(
+        sourceFile: File,
+        safeName: String,
+        mimeType: String,
+        toGallery: Boolean
+    ): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val collection: Uri
+        val relativePath: String
+        when {
+            toGallery && mimeType.startsWith("image/") -> {
+                collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                relativePath = "${Environment.DIRECTORY_PICTURES}/LanLink"
+            }
+            toGallery && mimeType.startsWith("video/") -> {
+                collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                relativePath = "${Environment.DIRECTORY_MOVIES}/LanLink"
+            }
+            else -> {
+                collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                relativePath = "${Environment.DIRECTORY_DOWNLOADS}/LanLink"
+            }
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val insertedUri = resolver.insert(collection, values) ?: return null
+        return try {
+            resolver.openOutputStream(insertedUri)?.use { out ->
+                FileInputStream(sourceFile).use { input ->
+                    input.copyTo(out, bufferSize = 128 * 1024)
+                }
+            }
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(insertedUri, values, null, null)
+            insertedUri.toString()
+        } catch (_: Exception) {
+            resolver.delete(insertedUri, null, null)
+            null
+        }
+    }
+
+    private fun directoryBytes(dir: File): Long =
+        dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+
+    private fun bytesToMb(bytes: Long): Double = bytes / (1024.0 * 1024.0)
 
     private fun skipFully(stream: InputStream, bytesToSkip: Long) {
         var remaining = bytesToSkip
@@ -235,12 +347,15 @@ class ScopedStorageManager(private val context: Context) : LanFileStorage {
                 "jpg", "jpeg" -> "image/jpeg"
                 "png" -> "image/png"
                 "webp" -> "image/webp"
+                "psd" -> "image/vnd.adobe.photoshop"
+                "svg" -> "image/svg+xml"
                 "mp4" -> "video/mp4"
                 "mkv" -> "video/x-matroska"
                 "m4a", "aac" -> "audio/mp4"
                 "ogg", "opus" -> "audio/ogg"
                 "pdf" -> "application/pdf"
                 "zip" -> "application/zip"
+                "apk" -> "application/vnd.android.package-archive"
                 "txt" -> "text/plain"
                 else -> "application/octet-stream"
             }

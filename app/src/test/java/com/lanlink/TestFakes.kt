@@ -67,6 +67,10 @@ class InMemoryIdentityTrustRepository(
         )
     }
 
+    override suspend fun setAvatarPhotoPath(path: String?) {
+        profileFlow.value = profileFlow.value.copy(avatarPhotoPath = path)
+    }
+
     override suspend fun setDiscoverable(discoverable: Boolean) {
         profileFlow.value = profileFlow.value.copy(isDiscoverable = discoverable)
     }
@@ -77,6 +81,68 @@ class InMemoryIdentityTrustRepository(
 
     override suspend fun setAutoAcceptTrustedCalls(enabled: Boolean) {
         profileFlow.value = profileFlow.value.copy(autoAcceptTrustedCalls = enabled)
+    }
+
+    override suspend fun setReadReceipts(enabled: Boolean) {
+        profileFlow.value = profileFlow.value.copy(readReceiptsEnabled = enabled)
+    }
+
+    override suspend fun setNotificationsMaster(enabled: Boolean) {
+        profileFlow.value = profileFlow.value.copy(
+            notifications = profileFlow.value.notifications.copy(masterEnabled = enabled)
+        )
+    }
+
+    override suspend fun setNotificationCategory(
+        category: com.lanlink.domain.model.NotificationCategory,
+        enabled: Boolean
+    ) {
+        val n = profileFlow.value.notifications
+        val updated = when (category) {
+            com.lanlink.domain.model.NotificationCategory.CALLS -> n.copy(calls = enabled)
+            com.lanlink.domain.model.NotificationCategory.MESSAGES -> n.copy(messages = enabled)
+            com.lanlink.domain.model.NotificationCategory.IMAGES -> n.copy(images = enabled)
+            com.lanlink.domain.model.NotificationCategory.MEDIA -> n.copy(media = enabled)
+            com.lanlink.domain.model.NotificationCategory.FILES -> n.copy(files = enabled)
+            com.lanlink.domain.model.NotificationCategory.OTHERS -> n.copy(others = enabled)
+        }
+        profileFlow.value = profileFlow.value.copy(notifications = updated)
+    }
+
+    override suspend fun setCallBackgroundPath(isVideo: Boolean, path: String?) {
+        profileFlow.value = if (isVideo) {
+            profileFlow.value.copy(videoCallBgPath = path)
+        } else {
+            profileFlow.value.copy(audioCallBgPath = path)
+        }
+    }
+
+    override suspend fun setKeepInBackground(enabled: Boolean) {
+        profileFlow.value = profileFlow.value.copy(keepInBackground = enabled)
+    }
+
+    override suspend fun setAutoScan(enabled: Boolean) {
+        profileFlow.value = profileFlow.value.copy(autoScan = enabled)
+    }
+
+    override suspend fun setVideoQuality(quality: com.lanlink.domain.model.CallVideoQuality) {
+        profileFlow.value = profileFlow.value.copy(videoQuality = quality)
+    }
+
+    override suspend fun setAudioQuality(quality: com.lanlink.domain.model.CallAudioQuality) {
+        profileFlow.value = profileFlow.value.copy(audioQuality = quality)
+    }
+
+    override suspend fun setSaveToGallery(enabled: Boolean) {
+        profileFlow.value = profileFlow.value.copy(saveToGallery = enabled)
+    }
+
+    override suspend fun setSaveToFiles(enabled: Boolean) {
+        profileFlow.value = profileFlow.value.copy(saveToFiles = enabled)
+    }
+
+    override suspend fun setThemeMode(mode: com.lanlink.domain.model.ThemeMode) {
+        profileFlow.value = profileFlow.value.copy(themeMode = mode)
     }
 
     override fun observePeers(): Flow<List<LanPeer>> = peersFlow
@@ -349,13 +415,33 @@ class TempDirFileStorage(private val rootDir: File) : LanFileStorage {
         transferId: String,
         fileName: String,
         mimeType: String,
-        exportToDownloads: Boolean
+        exportToDownloads: Boolean,
+        exportToGallery: Boolean
     ): String {
         val dest = getReceivedMediaFile(transferId, fileName)
         partialFile.copyTo(dest, overwrite = true)
         partialFile.delete()
         return dest.absolutePath
     }
+
+    override suspend fun saveUserPickedImage(sourceUriString: String, targetName: String): String =
+        sourceUriString
+
+    override suspend fun exportExistingFileToDevice(
+        sourcePathOrUri: String,
+        fileName: String,
+        mimeType: String
+    ): String = sourcePathOrUri
+
+    override suspend fun computeDiskUsage(
+        videoCallsCount: Int,
+        audioCallsCount: Int
+    ): com.lanlink.domain.model.LocalUsageSummary = com.lanlink.domain.model.LocalUsageSummary(
+        videoCallsCount = videoCallsCount,
+        audioCallsCount = audioCallsCount
+    )
+
+    override suspend fun clearLocalMediaCache() = Unit
 
     override fun deleteFileQuietly(pathOrUri: String?) {
         if (pathOrUri != null) runCatching { File(pathOrUri).delete() }

@@ -17,7 +17,7 @@ enum class PeerTrustState {
 }
 
 /**
- * Curated avatar gradient presets matching the LanLink Material 3 UI swatches.
+ * Curated avatar gradient presets used as fallback when no profile picture is uploaded.
  */
 @Serializable
 enum class AvatarColorPreset(val hexStart: String, val hexEnd: String) {
@@ -29,10 +29,88 @@ enum class AvatarColorPreset(val hexStart: String, val hexEnd: String) {
     SLATE_CYAN("#475569", "#0891B2")
 }
 
+@Serializable
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
+@Serializable
+enum class CallVideoQuality(
+    val label: String,
+    val badge: String,
+    val hint: String,
+    val widthPx: Int,
+    val heightPx: Int,
+    val fps: Int,
+    val maxBitrateBps: Int
+) {
+    HIGHEST("Highest", "1080p • 60fps", "1080p • 60fps Direct LAN (Default)", 1920, 1080, 60, 6_000_000),
+    MEDIUM("Medium", "720p • 30fps", "720p • 30fps Balanced LAN", 1280, 720, 30, 2_500_000),
+    LOW("Low", "480p • 24fps", "480p • 24fps Battery Saver", 854, 480, 24, 900_000)
+}
+
+@Serializable
+enum class CallAudioQuality(
+    val label: String,
+    val badge: String,
+    val hint: String,
+    val maxBitrateBps: Int
+) {
+    HIGHEST("Highest", "Opus 128k HD", "Opus 128 kbps • Fullband HD (Default)", 128_000),
+    MEDIUM("Medium", "Opus 64k", "Opus 64 kbps • Clear Voice", 64_000),
+    LOW("Low", "Opus 24k", "Opus 24 kbps • Low Bandwidth", 24_000)
+}
+
+@Serializable
+enum class NotificationCategory(val title: String, val description: String) {
+    CALLS("Calls", "Incoming LAN voice & video calls"),
+    MESSAGES("Messages", "Text, voice & circular video notes"),
+    IMAGES("Images", "Photos & local graphics received"),
+    MEDIA("Media", "Videos & high-speed media clips"),
+    FILES("Files", "Documents, APKs, ZIPs & archives"),
+    OTHERS("Others", "Peer discoveries & subnet alerts")
+}
+
+data class NotificationPreferences(
+    val masterEnabled: Boolean = true,
+    val calls: Boolean = true,
+    val messages: Boolean = true,
+    val images: Boolean = true,
+    val media: Boolean = true,
+    val files: Boolean = true,
+    val others: Boolean = false
+) {
+    fun isCategoryActive(category: NotificationCategory): Boolean {
+        if (!masterEnabled) return false
+        return when (category) {
+            NotificationCategory.CALLS -> calls
+            NotificationCategory.MESSAGES -> messages
+            NotificationCategory.IMAGES -> images
+            NotificationCategory.MEDIA -> media
+            NotificationCategory.FILES -> files
+            NotificationCategory.OTHERS -> others
+        }
+    }
+}
+
+data class LocalUsageSummary(
+    val videoCallsCount: Int = 0,
+    val audioCallsCount: Int = 0,
+    val callsSpaceMB: Double = 0.0,
+    val mediaSpaceMB: Double = 0.0,
+    val docsSpaceMB: Double = 0.0,
+    val otherSpaceMB: Double = 0.0
+) {
+    val totalSpaceMB: Double
+        get() = callsSpaceMB + mediaSpaceMB + docsSpaceMB + otherSpaceMB
+}
+
 /**
  * Local device cryptographic key material persisted strictly on-device.
- * - Ed25519 keypair: Long-term device identity & handshake signing.
- * - Device ID: Deterministic short fingerprint derived from SHA-256(ed25519PublicKey), e.g. "LN-84F2-A9C1".
+ * - Ed25519 keypair: Long-term immutable cryptographic identity & handshake signing.
+ * - [deviceId]: Immutable cryptographic short ID used internally as Room key & trust identity.
  */
 data class DeviceIdentityKeys(
     val instanceUuid: String,
@@ -59,7 +137,7 @@ data class DeviceIdentityKeys(
 }
 
 /**
- * Local user profile created during one-time onboarding and editable in Settings.
+ * Local user profile & app settings persisted strictly on-device in Jetpack DataStore.
  */
 data class LocalProfile(
     val deviceId: String,
@@ -68,16 +146,28 @@ data class LocalProfile(
     val deviceTag: String,
     val avatarColor: AvatarColorPreset,
     val publicKeyFingerprintHex: String,
+    val avatarPhotoPath: String? = null,
     val isDiscoverable: Boolean = true,
     val autoAcceptTrustedFiles: Boolean = true,
     val autoAcceptTrustedCalls: Boolean = false,
+    val readReceiptsEnabled: Boolean = true,
+    val notifications: NotificationPreferences = NotificationPreferences(),
+    val audioCallBgPath: String? = null,
+    val videoCallBgPath: String? = null,
+    val keepInBackground: Boolean = true,
+    val autoScan: Boolean = true,
+    val videoQuality: CallVideoQuality = CallVideoQuality.HIGHEST,
+    val audioQuality: CallAudioQuality = CallAudioQuality.HIGHEST,
+    val saveToGallery: Boolean = false,
+    val saveToFiles: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val isOnboarded: Boolean = false
 ) {
     val initials: String
         get() = computeInitials(displayName)
 
     companion object {
-        const val MAX_DISPLAY_NAME_LENGTH = 24
+        const val MAX_DISPLAY_NAME_LENGTH = 28
         const val MAX_DEVICE_TAG_LENGTH = 28
 
         fun computeInitials(name: String): String {
@@ -87,6 +177,17 @@ data class LocalProfile(
                 parts.size == 1 -> parts[0].take(2).uppercase()
                 else -> "${parts.first().first()}${parts.last().first()}".uppercase()
             }
+        }
+
+        /**
+         * Deterministically derives the displayed Local Device ID from the active local IPv4 address
+         * (e.g. "192.168.1.42" -> "LN-C0A8-012A"), matching the LanLink UI specification.
+         */
+        fun deriveDisplayIdFromIpv4(ipv4: String?): String {
+            if (ipv4.isNullOrBlank()) return "LN-OFFLINE-0000"
+            val octets = ipv4.trim().split('.').mapNotNull { it.toIntOrNull()?.coerceIn(0, 255) }
+            if (octets.size != 4) return "LN-OFFLINE-0000"
+            return "LN-%02X%02X-%02X%02X".format(octets[0], octets[1], octets[2], octets[3])
         }
     }
 }
@@ -117,7 +218,7 @@ data class LanPeer(
 }
 
 /**
- * Live local Wi-Fi / Hotspot network state displayed in LanLink's persistent top status strip.
+ * Live local Wi-Fi / Hotspot network state displayed in LanLink's Nearby heading & diagnostics.
  */
 data class NetworkStatus(
     val isWifiConnected: Boolean = false,
@@ -134,4 +235,7 @@ data class NetworkStatus(
 ) {
     val isLanReady: Boolean
         get() = (isWifiConnected || isLocalHotspotActive) && !localIpv4.isNullOrBlank()
+
+    val ipv4DisplayDeviceId: String
+        get() = if (isLanReady) LocalProfile.deriveDisplayIdFromIpv4(localIpv4) else "LN-OFFLINE-0000"
 }

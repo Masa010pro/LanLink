@@ -8,8 +8,6 @@ import androidx.core.content.ContextCompat
 
 /**
  * Android 14+ runtime permission helper grouped by LanLink feature flow.
- * Note: Zero legacy WRITE_EXTERNAL_STORAGE / READ_EXTERNAL_STORAGE permissions are requested;
- * file selection and export rely strictly on Android Scoped Storage (SAF + MediaStore).
  */
 object PermissionManager {
 
@@ -17,9 +15,32 @@ object PermissionManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             add(Manifest.permission.NEARBY_WIFI_DEVICES)
             add(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
+        // Needed across API 26-35 to read live Wi-Fi SSID for the Nearby network heading
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+
+    fun requiredForStorage(): List<String> = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            add(Manifest.permission.READ_MEDIA_IMAGES)
+            add(Manifest.permission.READ_MEDIA_VIDEO)
+        } else {
+            add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+                add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+    }
+
+    fun hasStoragePermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val partial = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            ) == PackageManager.PERMISSION_GRANTED
+            if (partial) return true
+        }
+        return hasAll(context, requiredForStorage())
     }
 
     fun requiredForVoiceNote(): List<String> = listOf(

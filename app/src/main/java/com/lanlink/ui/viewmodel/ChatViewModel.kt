@@ -4,8 +4,10 @@ import androidx.lifecycle.viewModelScope
 import com.lanlink.data.repository.ChatRepository
 import com.lanlink.data.repository.IdentityTrustRepository
 import com.lanlink.data.repository.TransferRepository
+import com.lanlink.data.storage.LanFileStorage
 import com.lanlink.domain.model.ChatMessage
 import com.lanlink.domain.model.LanPeer
+import com.lanlink.domain.model.PeerTrustState
 import com.lanlink.domain.model.TransferProgress
 import com.lanlink.network.control.ControlChannelEngine
 import com.lanlink.network.media.CircularVideoNoteEngine
@@ -15,6 +17,7 @@ import com.lanlink.network.media.VoiceNoteEngine
 import com.lanlink.network.media.VoicePlaybackState
 import com.lanlink.network.media.VoiceRecordingState
 import com.lanlink.network.transfer.FileTransferEngine
+import com.lanlink.service.LanLinkSessionCoordinator
 import com.lanlink.ui.mvi.MviViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -27,6 +30,9 @@ data class ChatUiState(
     val transfersById: Map<String, TransferProgress> = emptyMap(),
     val composerText: String = "",
     val isPeerTyping: Boolean = false,
+    val localSsid: String = "Local Wi-Fi",
+    val isWifiConnected: Boolean = false,
+    val readReceiptsEnabled: Boolean = true,
     val voiceRecording: VoiceRecordingState = VoiceRecordingState(),
     val voicePlayback: VoicePlaybackState = VoicePlaybackState(),
     val videoRecording: CircularVideoRecordingState = CircularVideoRecordingState(),
@@ -42,6 +48,9 @@ sealed interface ChatIntent {
     data class DeclineTransfer(val transferId: String) : ChatIntent
     data class CancelTransfer(val transferId: String) : ChatIntent
     data class RetryTransfer(val transferId: String) : ChatIntent
+    data class SaveMediaToDevice(val sourcePathOrUri: String, val fileName: String, val mimeType: String) : ChatIntent
+    data object TrustPeer : ChatIntent
+    data object BlockPeer : ChatIntent
     data object StartVoiceNote : ChatIntent
     data object StopAndSendVoiceNote : ChatIntent
     data object CancelVoiceNote : ChatIntent
@@ -55,25 +64,21 @@ sealed interface ChatIntent {
 }
 
 sealed interface ChatEffect {
-    data class ShowError(val message: String) : ChatEffect
+    data class ShowMessage(val message: String) : ChatEffect
+    data object CloseThread : ChatEffect
 }
 
-/**
- * Connects directly to the Chat Thread screen:
- * - Offline-queued text messaging + reactions + typing indicators + read receipts
- * - High-speed original-quality file/graphic transfers (accept/decline/cancel/retry)
- * - Voice note recording (live waveform) & playback
- * - Circular 1:1 video note recording & radial progress playback
- */
 class ChatViewModel(
     private val peerDeviceId: String,
     private val identityTrustRepository: IdentityTrustRepository,
     private val chatRepository: ChatRepository,
     private val transferRepository: TransferRepository,
+    private val fileStorage: LanFileStorage,
     private val controlChannel: ControlChannelEngine,
     private val fileTransferEngine: FileTransferEngine,
     private val voiceNoteEngine: VoiceNoteEngine,
-    private val circularVideoNoteEngine: CircularVideoNoteEngine
+    private val circularVideoNoteEngine: CircularVideoNoteEngine,
+    private val sessionCoordinator: LanLinkSessionCoordinator
 ) : MviViewModel<ChatUiState, ChatIntent, ChatEffect>(ChatUiState()) {
 
     private var typingDebounceJob: Job? = null
@@ -112,6 +117,22 @@ class ChatViewModel(
 
         viewModelScope.launch {
             combine(
+                identityTrustRepository.observeLocalProfile(),
+                sessionCoordinator.networkStatus
+            ) { profile, net -> profile to net }
+                .collect { (profile, net) ->
+                    setState {
+                        copy(
+                            localSsid = net.ssid ?: "Local Wi-Fi",
+                            isWifiConnected = net.isLanReady,
+                            readReceiptsEnabled = profile.readReceiptsEnabled
+                        )
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            combine(
                 voiceNoteEngine.recordingState,
                 voiceNoteEngine.playbackState,
                 circularVideoNoteEngine.recordingState,
@@ -146,22 +167,18 @@ class ChatViewModel(
                     runCatching {
                         controlChannel.sendTextMessage(peerDeviceId, content, intent.replyToMessageId)
                     }.onFailure { err ->
-                        emitEffect(ChatEffect.ShowError(err.message ?: "Failed to queue message"))
+                        emitEffect(ChatEffect.ShowMessage(err.message ?: "Failed to queue message"))
                     }
                 }
             }
-            is ChatIntent.ReactToMessage -> {
-                viewModelScope.launch {
-                    controlChannel.sendReaction(peerDeviceId, intent.messageId, intent.emoji)
-                }
+            is ChatIntent.ReactToMessage -> viewModelScope.launch {
+                controlChannel.sendReaction(peerDeviceId, intent.messageId, intent.emoji)
             }
-            is ChatIntent.SendFile -> {
-                viewModelScope.launch {
-                    runCatching {
-                        fileTransferEngine.sendFile(peerDeviceId, intent.uriOrPath)
-                    }.onFailure { err ->
-                        emitEffect(ChatEffect.ShowError(err.message ?: "Unable to read selected file"))
-                    }
+            is ChatIntent.SendFile -> viewModelScope.launch {
+                runCatching {
+                    fileTransferEngine.sendFile(peerDeviceId, intent.uriOrPath)
+                }.onFailure { err ->
+                    emitEffect(ChatEffect.ShowMessage(err.message ?: "Unable to read selected file"))
                 }
             }
             is ChatIntent.AcceptTransfer -> viewModelScope.launch {
@@ -176,35 +193,40 @@ class ChatViewModel(
             is ChatIntent.RetryTransfer -> viewModelScope.launch {
                 fileTransferEngine.retryTransfer(intent.transferId)
             }
-            ChatIntent.StartVoiceNote -> {
-                voiceNoteEngine.startRecording()
+            is ChatIntent.SaveMediaToDevice -> viewModelScope.launch {
+                val exported = fileStorage.exportExistingFileToDevice(
+                    sourcePathOrUri = intent.sourcePathOrUri,
+                    fileName = intent.fileName,
+                    mimeType = intent.mimeType
+                )
+                emitEffect(
+                    ChatEffect.ShowMessage(
+                        if (exported != null) "Saved to Phone Gallery / Downloads"
+                        else "Unable to export file"
+                    )
+                )
             }
-            ChatIntent.StopAndSendVoiceNote -> {
-                viewModelScope.launch {
-                    voiceNoteEngine.stopAndSendVoiceNote(peerDeviceId)
-                }
+            ChatIntent.TrustPeer -> viewModelScope.launch {
+                identityTrustRepository.setPeerTrustState(peerDeviceId, PeerTrustState.TRUSTED)
+                emitEffect(ChatEffect.ShowMessage("${currentState.peer?.displayName ?: "Peer"} marked as Trusted"))
             }
-            ChatIntent.CancelVoiceNote -> {
-                voiceNoteEngine.cancelRecording()
+            ChatIntent.BlockPeer -> viewModelScope.launch {
+                identityTrustRepository.setPeerTrustState(peerDeviceId, PeerTrustState.BLOCKED)
+                controlChannel.disconnectPeer(peerDeviceId)
+                emitEffect(ChatEffect.ShowMessage("${currentState.peer?.displayName ?: "Peer"} blocked"))
+                emitEffect(ChatEffect.CloseThread)
             }
-            is ChatIntent.ToggleVoicePlayback -> {
-                voiceNoteEngine.togglePlayback(intent.messageId, intent.localFilePath)
+            ChatIntent.StartVoiceNote -> voiceNoteEngine.startRecording()
+            ChatIntent.StopAndSendVoiceNote -> viewModelScope.launch {
+                voiceNoteEngine.stopAndSendVoiceNote(peerDeviceId)
             }
-            is ChatIntent.SeekVoicePlayback -> {
-                voiceNoteEngine.seekTo(intent.fraction)
-            }
-            ChatIntent.StartCircularVideoNote -> {
-                circularVideoNoteEngine.startRecording(peerDeviceId)
-            }
-            ChatIntent.StopCircularVideoNote -> {
-                circularVideoNoteEngine.stopRecording()
-            }
-            ChatIntent.CancelCircularVideoNote -> {
-                circularVideoNoteEngine.cancelRecording()
-            }
-            ChatIntent.FlipCircularVideoCamera -> {
-                circularVideoNoteEngine.flipCamera()
-            }
+            ChatIntent.CancelVoiceNote -> voiceNoteEngine.cancelRecording()
+            is ChatIntent.ToggleVoicePlayback -> voiceNoteEngine.togglePlayback(intent.messageId, intent.localFilePath)
+            is ChatIntent.SeekVoicePlayback -> voiceNoteEngine.seekTo(intent.fraction)
+            ChatIntent.StartCircularVideoNote -> circularVideoNoteEngine.startRecording(peerDeviceId)
+            ChatIntent.StopCircularVideoNote -> circularVideoNoteEngine.stopRecording()
+            ChatIntent.CancelCircularVideoNote -> circularVideoNoteEngine.cancelRecording()
+            ChatIntent.FlipCircularVideoCamera -> circularVideoNoteEngine.flipCamera()
             ChatIntent.MarkThreadRead -> viewModelScope.launch {
                 controlChannel.markThreadReadAndNotify(peerDeviceId)
             }
