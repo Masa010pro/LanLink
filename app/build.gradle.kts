@@ -17,14 +17,40 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // Target all real Android phones (64-bit & 32-bit ARM); omit x86/x86_64 emulator-only binaries
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
+            // Sign with debug key so the slim APK can be installed/upgraded directly via ADB or sideload
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
+            )
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Compress WebRTC & CameraX native .so libraries inside the APK (~50% smaller download)
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += listOf(
+                "org/bouncycastle/pqc/**",
+                "org/bouncycastle/x509/**",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "DebugProbesKt.bin"
             )
         }
     }
